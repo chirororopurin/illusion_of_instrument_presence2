@@ -16,9 +16,9 @@ The repository includes 8 video files (.mp4), named according to the following e
 
 | output_with_sound_A_1_2.mp4 | Drumming | Weak | Instrument Sound |
 
-| output_with_sound_A_1_3.mp4 | Drumming | Weak | Environmental Sound |
+| output_with_sound_A_1_3.mp4 | Drumming | Strong | Environmental Sound |
 
-| output_with_sound_A_1_4.mp4 | Drumming | Strong | Environmental Sound|
+| output_with_sound_A_1_4.mp4 | Drumming | Weak | Environmental Sound|
 
 ### Condition B: Sliding (Continuous Action)
 
@@ -28,10 +28,10 @@ The repository includes 8 video files (.mp4), named according to the following e
 
 | output_with_sound_B_1_1.mp4 | Sliding | |Strong | Instrument Sound |
 
-| output_with_sound_B_1_2.mp4 | Sliding | |Weak | Environmental Sound |
-
-| output_with_sound_B_1_3.mp4 | Sliding | |Weak | Instrument Sound |
+| output_with_sound_B_1_3.mp4 | Sliding | Weak | Instrument Sound |
 
 | output_with_sound_B_1_4.mp4 | Sliding | Strong | Environmental Sound|
+
+| output_with_sound_B_1_2.mp4 | Sliding | Weak | Environmental Sound |
 
 Playback: These files are standard H.264 encoded MP4 videos and can be played directly inside your web browser via the GitHub interface or downloaded for local playback.
