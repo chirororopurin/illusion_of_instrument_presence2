@@ -10,7 +10,7 @@ sound_file = "gou1.wav"         # 元音声
 input_video = "B_1.mp4"    # 入力動画
 temp_video = "temp_video.mp4"
 temp_audio = "temp_audio.wav"
-final_video = "output_with_volume_distanceB.mp4"
+final_video = "output_with_sound_B_1_3.mp4"
 
 # --- 音声読み込み ---
 base_sound = AudioSegment.from_file(sound_file)
