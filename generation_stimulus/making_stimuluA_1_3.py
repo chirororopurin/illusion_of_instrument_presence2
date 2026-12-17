@@ -7,7 +7,7 @@ import os
 
 # --- 設定 ---
 sound_file = "gou1.wav"         # 元音声
-input_video = "A_sample.mp4"    # 入力動画
+input_video = "A_1.mp4"    # 入力動画
 temp_video = "temp_video.mp4"
 temp_audio = "temp_audio.wav"
 final_video = "output_with_volume_distanceA.mp4"
