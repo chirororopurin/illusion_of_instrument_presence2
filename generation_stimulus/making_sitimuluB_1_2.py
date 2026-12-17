@@ -150,7 +150,7 @@ temp_audio = "temp_audio.wav"
 final_audio.export(temp_audio, format="wav")
 
 # --- 映像と合成 ---
-final_video = "output_with_sound_B_1_3.mp4"
+final_video = "output_with_sound_B_1_2.mp4"
 video_input = ffmpeg.input(temp_video)
 audio_input = ffmpeg.input(temp_audio)
 ffmpeg.output(video_input, audio_input, final_video, vcodec='copy', acodec='aac').run(overwrite_output=True)
