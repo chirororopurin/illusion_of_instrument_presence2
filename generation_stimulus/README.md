@@ -26,14 +26,22 @@ These stimuli were created by manually adding environmental sound tracks to the 
 
 ## Audio Files
 
-This directory also contains the audio files used for stimulus generation.
+The following third-party audio files were used for stimulus generation.
+The original audio files are not included in this repository due to
+licensing considerations. Information about their original sources
+is provided below.
 
-| File | Description |
-|------|-------------|
-| `ban.wav` | Instrumental sound used as the drum-like sound corresponding to the drumming action. |
-| `gou1.wav` | Environmental sound used as a non-instrumental sound condition. |
+| File | Original Sound Name | Source | Description |
+|------|---------------------|--------|-------------|
+| `ban.wav` | Tsukkomi Dageki 1 (ツッコミ打撃1) | [Springin' Sound Stock](https://www.springin.org/sound-stock/subcategory/tsukkomi/) | Percussive sound used in stimuli A-1 and A-2. |
+| `gou1.wav` | Sea Coast | CyberLink PowerDirector (built-in sound effect library) | Ocean wave sound used in stimuli A-3, A-4, B-3, and B-4. |
 
-These audio files were combined with the gesture videos to create the final experimental stimuli.
+These audio files were combined with the gesture videos to create
+the final experimental stimuli.
+
+To reproduce the stimuli using the provided source code, users
+should obtain the audio files from their respective original sources
+in accordance with the applicable licensing terms.
 
 ## Notes
 
