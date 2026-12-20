@@ -459,16 +459,19 @@ print(
   ),
   row.names = FALSE
 
-  # ============================================================
+# ============================================================
 # 14. Reviewer 1 - Results - Comment 4
 # 記述統計量のためのデータ準備
 # ============================================================
 
+options(width = 200)
+
+dir.create("results", showWarnings = FALSE)
+
 df_desc <- df_long %>%
   mutate(
 
-    ##file name of videoとlabelが異なるのは実験のシステム上の都合、githubに載せたfilenameと実験で使ったvideoのfilenameが一部異なるため
-    
+    # ファイル名と論文中の刺激IDの対応
     Stimulus = case_when(
       Video == "output_with_sound_A_1_1" ~ "A-1",
       Video == "output_with_sound_A_1_2" ~ "A-2",
@@ -508,12 +511,97 @@ df_desc <- df_long %>%
     )
   )
 
-# 刺激IDの割り当てを確認
+
+# ------------------------------------------------------------
+# データの妥当性確認
+# ------------------------------------------------------------
 
 stopifnot(
+  nrow(df_desc) == 568,
+  n_distinct(df_desc$ID) == 71,
   !anyNA(df_desc$Stimulus),
-  all(table(df_desc$Stimulus) == 71)
+  !anyNA(df_desc$Action_Type),
+  !anyNA(df_desc$Temporal_Synchrony),
+  !anyNA(df_desc$Sound_Type),
+  all(df_desc$Illusion %in% c(0, 1)),
+  all(table(df_desc$Stimulus) == 71),
+  all(table(df_desc$ID, df_desc$Stimulus) == 1)
 )
+
+
+# ------------------------------------------------------------
+# 刺激IDと実験条件の対応関係を確認
+# ------------------------------------------------------------
+
+expected_conditions <- data.frame(
+
+  Stimulus = c(
+    "A-1", "A-2", "A-3", "A-4",
+    "B-1", "B-2", "B-3", "B-4"
+  ),
+
+  Action_Type = c(
+    rep("Drumming", 4),
+    rep("Sliding", 4)
+  ),
+
+  Temporal_Synchrony = rep(
+    c(
+      "Synchronous",
+      "Asynchronous",
+      "Synchronous",
+      "Asynchronous"
+    ),
+    2
+  ),
+
+  Sound_Type = rep(
+    c(
+      "Instrumental",
+      "Instrumental",
+      "Environmental",
+      "Environmental"
+    ),
+    2
+  )
+)
+
+actual_conditions <- df_desc %>%
+  distinct(
+    Stimulus,
+    Action_Type,
+    Temporal_Synchrony,
+    Sound_Type
+  ) %>%
+  mutate(across(everything(), as.character)) %>%
+  arrange(Stimulus)
+
+stopifnot(
+  nrow(actual_conditions) == 8,
+  nrow(
+    anti_join(
+      actual_conditions,
+      expected_conditions,
+      by = c(
+        "Stimulus",
+        "Action_Type",
+        "Temporal_Synchrony",
+        "Sound_Type"
+      )
+    )
+  ) == 0
+)
+
+cat("\n========================================\n")
+cat("Stimulus Condition Validation\n")
+cat("========================================\n")
+
+print(
+  as.data.frame(actual_conditions),
+  row.names = FALSE
+)
+
+cat("\nAll stimulus conditions are correct.\n")
 
 
 # ============================================================
@@ -533,7 +621,11 @@ cat("\n========================================\n")
 cat("Overall Descriptive Statistics\n")
 cat("========================================\n")
 
-print(desc_overall, width = Inf)
+print(
+  as.data.frame(desc_overall),
+  row.names = FALSE,
+  digits = 5
+)
 
 
 # ============================================================
@@ -556,14 +648,20 @@ desc_stimuli <- df_desc %>%
   ) %>%
   arrange(Stimulus)
 
+stopifnot(
+  nrow(desc_stimuli) == 8,
+  all(desc_stimuli$N == 71),
+  sum(desc_stimuli$N) == 568
+)
+
 cat("\n========================================\n")
 cat("Descriptive Statistics: Eight Stimuli\n")
 cat("========================================\n")
 
 print(
-  desc_stimuli,
-  n = Inf,
-  width = Inf
+  as.data.frame(desc_stimuli),
+  row.names = FALSE,
+  digits = 5
 )
 
 
@@ -571,7 +669,11 @@ print(
 # 17. 実験要因別の記述統計量
 # ============================================================
 
-summarise_factor <- function(data, variable, factor_name) {
+summarise_factor <- function(
+    data,
+    variable,
+    factor_name
+) {
 
   data %>%
     group_by(Level = .data[[variable]]) %>%
@@ -596,6 +698,7 @@ summarise_factor <- function(data, variable, factor_name) {
     )
 }
 
+
 desc_factors <- bind_rows(
 
   summarise_factor(
@@ -617,14 +720,19 @@ desc_factors <- bind_rows(
   )
 )
 
+stopifnot(
+  nrow(desc_factors) == 6,
+  all(desc_factors$N == 284)
+)
+
 cat("\n========================================\n")
 cat("Descriptive Statistics: Experimental Factors\n")
 cat("========================================\n")
 
 print(
-  desc_factors,
-  n = Inf,
-  width = Inf
+  as.data.frame(desc_factors),
+  row.names = FALSE,
+  digits = 5
 )
 
 
@@ -632,7 +740,10 @@ print(
 # 18. 実測発生率の差（percentage points）
 # ============================================================
 
-get_rate <- function(factor_name, level_name) {
+get_rate <- function(
+    factor_name,
+    level_name
+) {
 
   result <- desc_factors %>%
     filter(
@@ -645,6 +756,7 @@ get_rate <- function(factor_name, level_name) {
 
   result
 }
+
 
 desc_differences <- data.frame(
 
@@ -663,24 +775,30 @@ desc_differences <- data.frame(
   Difference_pp = c(
 
     get_rate(
-      "Temporal Synchrony", "Synchronous"
+      "Temporal Synchrony",
+      "Synchronous"
     ) -
       get_rate(
-        "Temporal Synchrony", "Asynchronous"
+        "Temporal Synchrony",
+        "Asynchronous"
       ),
 
     get_rate(
-      "Action Type", "Sliding"
+      "Action Type",
+      "Sliding"
     ) -
       get_rate(
-        "Action Type", "Drumming"
+        "Action Type",
+        "Drumming"
       ),
 
     get_rate(
-      "Sound Type", "Instrumental"
+      "Sound Type",
+      "Instrumental"
     ) -
       get_rate(
-        "Sound Type", "Environmental"
+        "Sound Type",
+        "Environmental"
       )
   )
 )
@@ -689,7 +807,11 @@ cat("\n========================================\n")
 cat("Observed Differences in Percentage Points\n")
 cat("========================================\n")
 
-print(desc_differences)
+print(
+  desc_differences,
+  row.names = FALSE,
+  digits = 5
+)
 
 
 # ============================================================
@@ -707,16 +829,25 @@ desc_gesture_sound <- df_desc %>%
     No = sum(Illusion == 0),
     Illusion_Rate = mean(Illusion) * 100,
     .groups = "drop"
+  ) %>%
+  arrange(
+    Sound_Type,
+    Action_Type
   )
+
+stopifnot(
+  nrow(desc_gesture_sound) == 4,
+  all(desc_gesture_sound$N == 142)
+)
 
 cat("\n========================================\n")
 cat("Descriptive Statistics: Action Type x Sound Type\n")
 cat("========================================\n")
 
 print(
-  desc_gesture_sound,
-  n = Inf,
-  width = Inf
+  as.data.frame(desc_gesture_sound),
+  row.names = FALSE,
+  digits = 5
 )
 
 
@@ -724,10 +855,17 @@ print(
 # 20. 8条件別の95%信頼区間（Wilson法）
 # ============================================================
 
-wilson_ci <- function(yes, n, level = 0.95) {
+wilson_ci <- function(
+    yes,
+    n,
+    level = 0.95
+) {
 
   p <- yes / n
-  z <- qnorm(1 - (1 - level) / 2)
+
+  z <- qnorm(
+    1 - (1 - level) / 2
+  )
 
   denominator <- 1 + z^2 / n
 
@@ -743,18 +881,24 @@ wilson_ci <- function(yes, n, level = 0.95) {
   ) / denominator
 
   data.frame(
+
     CI_lower = pmax(
-      0, center - half_width
+      0,
+      center - half_width
     ) * 100,
 
     CI_upper = pmin(
-      1, center + half_width
+      1,
+      center + half_width
     ) * 100
   )
 }
 
+
 desc_stimuli <- bind_cols(
+
   desc_stimuli,
+
   wilson_ci(
     desc_stimuli$Yes,
     desc_stimuli$N
@@ -766,9 +910,9 @@ cat("Eight Stimuli with 95% Wilson Confidence Intervals\n")
 cat("========================================\n")
 
 print(
-  desc_stimuli,
-  n = Inf,
-  width = Inf
+  as.data.frame(desc_stimuli),
+  row.names = FALSE,
+  digits = 5
 )
 
 
@@ -779,12 +923,15 @@ print(
 dodge <- position_dodge(width = 0.8)
 
 p_stimuli <- ggplot(
+
   desc_stimuli,
+
   aes(
     x = Sound_Type,
     y = Illusion_Rate,
     fill = Temporal_Synchrony
   )
+
 ) +
 
   geom_col(
@@ -830,7 +977,9 @@ p_stimuli <- ggplot(
 
   scale_y_continuous(
     breaks = seq(0, 100, 20),
-    expand = expansion(mult = c(0, 0))
+    expand = expansion(
+      mult = c(0, 0)
+    )
   ) +
 
   coord_cartesian(
@@ -844,21 +993,27 @@ p_stimuli <- ggplot(
     fill = "Temporal Synchrony"
   ) +
 
-  theme_classic(base_size = 12) +
+  theme_classic(
+    base_size = 12
+  ) +
 
   theme(
     legend.position = "bottom",
+
     strip.background = element_blank(),
+
     strip.text = element_text(
       face = "bold"
     ),
+
     axis.text = element_text(
       color = "black"
     ),
-    plot.margin = margin(10, 15, 10, 10)
-  )
 
-print(p_stimuli)
+    plot.margin = margin(
+      10, 15, 10, 10
+    )
+  )
 
 
 # ============================================================
@@ -866,7 +1021,9 @@ print(p_stimuli)
 # ============================================================
 
 p_interaction <- ggplot(
+
   desc_gesture_sound,
+
   aes(
     x = Sound_Type,
     y = Illusion_Rate,
@@ -875,6 +1032,7 @@ p_interaction <- ggplot(
     linetype = Action_Type,
     group = Action_Type
   )
+
 ) +
 
   geom_line(
@@ -907,8 +1065,14 @@ p_interaction <- ggplot(
   ) +
 
   scale_y_continuous(
-    limits = c(0, 100),
-    breaks = seq(0, 100, 20)
+    breaks = seq(0, 100, 20),
+    expand = expansion(
+      mult = c(0, 0.05)
+    )
+  ) +
+
+  coord_cartesian(
+    ylim = c(0, 100)
   ) +
 
   labs(
@@ -919,25 +1083,31 @@ p_interaction <- ggplot(
     linetype = "Action Type"
   ) +
 
-  theme_classic(base_size = 12) +
+  theme_classic(
+    base_size = 12
+  ) +
 
   theme(
     legend.position = "bottom",
+
     axis.text = element_text(
       color = "black"
     )
   )
 
-print(p_interaction)
-
 
 # ============================================================
-# 23. 結果の保存
+# 23. 分析結果の保存
 # ============================================================
 
-dir.create(
-  "results",
-  showWarnings = FALSE
+# ------------------------------------------------------------
+# CSVファイルの保存
+# ------------------------------------------------------------
+
+write.csv(
+  actual_conditions,
+  "results/stimulus_condition_validation.csv",
+  row.names = FALSE
 )
 
 write.csv(
@@ -970,35 +1140,68 @@ write.csv(
   row.names = FALSE
 )
 
-ggsave(
-  "results/observed_illusion_rates.pdf",
-  plot = p_stimuli,
-  width = 8,
-  height = 4.5
-)
+
+# ------------------------------------------------------------
+# グラフ1の保存
+# ------------------------------------------------------------
 
 ggsave(
-  "results/observed_illusion_rates.png",
+  filename = "results/observed_illusion_rates.pdf",
   plot = p_stimuli,
   width = 8,
   height = 4.5,
-  dpi = 300
+  units = "in",
+  bg = "white"
 )
 
 ggsave(
-  "results/observed_interaction.pdf",
-  plot = p_interaction,
-  width = 5,
-  height = 4.5
+  filename = "results/observed_illusion_rates.png",
+  plot = p_stimuli,
+  width = 8,
+  height = 4.5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
 )
 
+
+# ------------------------------------------------------------
+# グラフ2の保存
+# ------------------------------------------------------------
+
 ggsave(
-  "results/observed_interaction.png",
+  filename = "results/observed_interaction.pdf",
   plot = p_interaction,
   width = 5,
   height = 4.5,
-  dpi = 300
+  units = "in",
+  bg = "white"
 )
 
-cat("\nComment 4 analysis completed.\n")
+ggsave(
+  filename = "results/observed_interaction.png",
+  plot = p_interaction,
+  width = 5,
+  height = 4.5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+
+
+# ============================================================
+# 24. 分析完了
+# ============================================================
+
+cat("\n========================================\n")
+cat("Comment 4 analysis completed.\n")
+cat("========================================\n")
+
+cat("\nGenerated files:\n")
+
+print(
+  list.files(
+    "results",
+    pattern = "^(descriptive_|observed_|stimulus_condition)"
+  )
 )
