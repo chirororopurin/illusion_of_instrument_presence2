@@ -1,0 +1,49 @@
+Generalized linear mixed model fit by maximum likelihood (Laplace
+  Approximation) [glmerMod]
+ Family: binomial  ( logit )
+Formula: Illusion ~ Timing * Gesture * Sound + (1 | ID)
+   Data: df_long
+
+      AIC       BIC    logLik -2*log(L)  df.resid 
+    475.0     514.1    -228.5     457.0       559 
+
+Scaled residuals: 
+    Min      1Q  Median      3Q     Max 
+-6.0747 -0.2866  0.0666  0.2657 14.0262 
+
+Random effects:
+ Groups Name        Variance Std.Dev.
+ ID     (Intercept) 4.935    2.222   
+Number of obs: 568, groups:  ID, 71
+
+Fixed effects:
+                                               Estimate Std. Error z value
+(Intercept)                                     -0.2252     0.4156  -0.542
+Timingincorrect                                 -2.1857     0.5330  -4.100
+Gestureslide                                     0.2945     0.4439   0.663
+Soundinstrumental                                2.8956     0.5458   5.305
+Timingincorrect:Gestureslide                     0.5102     0.6869   0.743
+Timingincorrect:Soundinstrumental                1.2502     0.7391   1.691
+Gestureslide:Soundinstrumental                   2.5823     1.0905   2.368
+Timingincorrect:Gestureslide:Soundinstrumental  -0.6205     1.3763  -0.451
+                                               Pr(>|z|)    
+(Intercept)                                      0.5878    
+Timingincorrect                                4.12e-05 ***
+Gestureslide                                     0.5071    
+Soundinstrumental                              1.13e-07 ***
+Timingincorrect:Gestureslide                     0.4576    
+Timingincorrect:Soundinstrumental                0.0908 .  
+Gestureslide:Soundinstrumental                   0.0179 *  
+Timingincorrect:Gestureslide:Soundinstrumental   0.6521    
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+Correlation of Fixed Effects:
+            (Intr) Tmngnc Gstrsl Sndnst Tmng:G Tmng:S Gstr:S
+Timngncrrct -0.459                                          
+Gestureslid -0.535  0.401                                   
+Sndnstrmntl -0.457  0.235  0.425                            
+Tmngncrrc:G  0.353 -0.711 -0.641 -0.245                     
+Tmngncrrc:S  0.339 -0.700 -0.293 -0.590  0.509              
+Gstrsld:Snd  0.195 -0.211 -0.400 -0.360  0.271  0.325       
+Tmngncr:G:S -0.173  0.360  0.320  0.326 -0.501 -0.525 -0.754
