@@ -1602,3 +1602,292 @@ write.csv(
 )
 
 cat("\nRandom slope analysis completed.\n")
+
+
+
+
+
+# ============================================================
+# 27. Sound Random Slope Model: Final Validation
+# ============================================================
+
+cat("\n========================================\n")
+cat("Sound Random Slope Model: Final Validation\n")
+cat("========================================\n")
+
+model_sound_slope <- valid_models[["Sound_Slope"]]
+
+stopifnot(
+  !is.null(model_sound_slope),
+  !isSingular(model_sound_slope),
+  is.null(model_sound_slope@optinfo$conv$lme4$messages),
+  isTRUE(model_sound_slope@optinfo$conv$opt == 0)
+)
+
+# ------------------------------------------------------------
+# 1. Model Summary
+# ------------------------------------------------------------
+
+cat("\nSound Slope Model Summary:\n")
+print(summary(model_sound_slope))
+
+# ------------------------------------------------------------
+# 2. DHARMa Diagnostics
+# ------------------------------------------------------------
+
+library(DHARMa)
+
+set.seed(42)
+
+sound_residuals <- simulateResiduals(
+  fittedModel = model_sound_slope,
+  n = 1000,
+  seed = 42
+)
+
+cat("\nUniformity Test:\n")
+print(testUniformity(sound_residuals))
+
+cat("\nDispersion Test:\n")
+print(testDispersion(sound_residuals))
+
+cat("\nOutlier Test:\n")
+print(testOutliers(sound_residuals))
+
+# 8つの実験条件ごとの残差診断
+
+condition_factor <- interaction(
+  df_slope$Gesture,
+  df_slope$Timing,
+  df_slope$Sound,
+  drop = TRUE
+)
+
+cat("\nResidual Tests by Experimental Condition:\n")
+
+condition_test <- testCategorical(
+  sound_residuals,
+  catPred = condition_factor,
+  plot = FALSE
+)
+
+print(condition_test)
+
+# 診断図の保存
+
+png(
+  "results/sound_slope_diagnostics.png",
+  width = 1800,
+  height = 900,
+  res = 150
+)
+
+plot(sound_residuals)
+
+dev.off()
+
+pdf(
+  "results/sound_slope_diagnostics.pdf",
+  width = 12,
+  height = 6
+)
+
+plot(sound_residuals)
+
+dev.off()
+
+# 条件別診断図
+
+png(
+  "results/sound_slope_condition_diagnostics.png",
+  width = 1800,
+  height = 1000,
+  res = 150
+)
+
+testCategorical(
+  sound_residuals,
+  catPred = condition_factor,
+  plot = TRUE
+)
+
+dev.off()
+
+# ------------------------------------------------------------
+# 3. Estimated Marginal Means and Contrasts
+# ------------------------------------------------------------
+
+factor_names <- c(
+  "Timing",
+  "Gesture",
+  "Sound"
+)
+
+sound_slope_marginal <- bind_rows(
+
+  lapply(
+    factor_names,
+    function(factor_name) {
+
+      emm <- emmeans(
+        model_sound_slope,
+        specs = as.formula(
+          paste("~", factor_name)
+        ),
+        weights = "equal"
+      )
+
+      cat("\nEstimated Marginal Means:", factor_name, "\n")
+
+      print(
+        summary(emm, type = "response")
+      )
+
+      res <- as.data.frame(
+        summary(
+          contrast(
+            emm,
+            method = "revpairwise",
+            adjust = "none"
+          ),
+          infer = c(TRUE, TRUE),
+          type = "link"
+        )
+      )
+
+      data.frame(
+        Factor = factor_name,
+        Contrast = res$contrast,
+        Estimate = res$estimate,
+        SE = res$SE,
+        Z = res$z.ratio,
+        OR = exp(res$estimate),
+        CI_lower = exp(
+          res$estimate - 1.96 * res$SE
+        ),
+        CI_upper = exp(
+          res$estimate + 1.96 * res$SE
+        ),
+        P_raw = res$p.value
+      )
+    }
+  )
+)
+
+sound_slope_marginal$P_Holm <- p.adjust(
+  sound_slope_marginal$P_raw,
+  method = "holm"
+)
+
+cat("\nMarginal Contrasts with Holm Correction:\n")
+
+print(
+  as.data.frame(sound_slope_marginal),
+  row.names = FALSE,
+  digits = 6
+)
+
+# ------------------------------------------------------------
+# 4. Action Type x Sound Type
+# ------------------------------------------------------------
+
+emm_sound_slope_interaction <- emmeans(
+  model_sound_slope,
+  ~ Gesture * Sound,
+  weights = "equal"
+)
+
+emm_sound_slope_results <- as.data.frame(
+  summary(
+    emm_sound_slope_interaction,
+    type = "response"
+  )
+)
+
+cat("\nEstimated Marginal Means: Action Type x Sound Type\n")
+
+print(emm_sound_slope_results)
+
+# ------------------------------------------------------------
+# 5. Post-hoc Pairwise Comparisons
+# ------------------------------------------------------------
+
+sound_slope_posthoc <- as.data.frame(
+  summary(
+    pairs(
+      emm_sound_slope_interaction,
+      adjust = "none"
+    ),
+    infer = c(TRUE, TRUE),
+    type = "link"
+  )
+)
+
+sound_slope_posthoc$OR <- exp(
+  sound_slope_posthoc$estimate
+)
+
+sound_slope_posthoc$CI_lower <- exp(
+  sound_slope_posthoc$estimate -
+    1.96 * sound_slope_posthoc$SE
+)
+
+sound_slope_posthoc$CI_upper <- exp(
+  sound_slope_posthoc$estimate +
+    1.96 * sound_slope_posthoc$SE
+)
+
+sound_slope_posthoc$P_Holm <- p.adjust(
+  sound_slope_posthoc$p.value,
+  method = "holm"
+)
+
+cat("\nPost-hoc Comparisons with Holm Correction:\n")
+
+print(
+  sound_slope_posthoc,
+  digits = 6
+)
+
+cat("\nExact Post-hoc P-values:\n")
+
+print(
+  data.frame(
+    Contrast = sound_slope_posthoc$contrast,
+    P_raw = formatC(
+      sound_slope_posthoc$p.value,
+      format = "e",
+      digits = 6
+    ),
+    P_Holm = formatC(
+      sound_slope_posthoc$P_Holm,
+      format = "e",
+      digits = 6
+    )
+  ),
+  row.names = FALSE
+)
+
+# ------------------------------------------------------------
+# 6. Save Results
+# ------------------------------------------------------------
+
+write.csv(
+  sound_slope_marginal,
+  "results/sound_slope_marginal_contrasts.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  emm_sound_slope_results,
+  "results/sound_slope_emm_gesture_sound.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  sound_slope_posthoc,
+  "results/sound_slope_posthoc_holm.csv",
+  row.names = FALSE
+)
+
+cat("\nSound slope model validation completed.\n")
