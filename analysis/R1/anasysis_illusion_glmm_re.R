@@ -1274,3 +1274,331 @@ plot(sim_residuals)
 dev.off()
 
 cat("\nGLMM diagnostics completed.\n")
+  # ============================================================
+# 26. Random Slope Model Comparison
+# ============================================================
+
+cat("\n========================================\n")
+cat("Random Slope Model Comparison\n")
+cat("========================================\n")
+
+# ------------------------------------------------------------
+# ランダムスロープ用の数値変数
+# ------------------------------------------------------------
+
+df_slope <- df_long %>%
+  mutate(
+    Timing_c = ifelse(Timing == "correct", 0.5, -0.5),
+    Gesture_c = ifelse(Gesture == "slide", 0.5, -0.5),
+    Sound_c = ifelse(Sound == "instrumental", 0.5, -0.5)
+  )
+
+# ------------------------------------------------------------
+# モデルの設定
+# ------------------------------------------------------------
+
+ctrl <- glmerControl(
+  optimizer = "bobyqa",
+  optCtrl = list(maxfun = 200000)
+)
+
+model_formulas <- list(
+
+  Random_Intercept =
+    Illusion ~ Timing * Gesture * Sound +
+    (1 | ID),
+
+  Timing_Slope =
+    Illusion ~ Timing * Gesture * Sound +
+    (1 + Timing_c || ID),
+
+  Gesture_Slope =
+    Illusion ~ Timing * Gesture * Sound +
+    (1 + Gesture_c || ID),
+
+  Sound_Slope =
+    Illusion ~ Timing * Gesture * Sound +
+    (1 + Sound_c || ID),
+
+  All_Main_Effect_Slopes =
+    Illusion ~ Timing * Gesture * Sound +
+    (1 + Timing_c + Gesture_c + Sound_c || ID)
+)
+
+# ------------------------------------------------------------
+# 各モデルの推定
+# ------------------------------------------------------------
+
+models <- lapply(
+  model_formulas,
+  function(f) {
+
+    tryCatch(
+
+      glmer(
+        formula = f,
+        data = df_slope,
+        family = binomial(link = "logit"),
+        control = ctrl
+      ),
+
+      error = function(e) {
+        message(conditionMessage(e))
+        return(NULL)
+      }
+    )
+  }
+)
+
+# 推定に成功したモデル
+valid_models <- models[
+  !vapply(models, is.null, logical(1))
+]
+
+# ------------------------------------------------------------
+# モデルの比較
+# ------------------------------------------------------------
+
+model_comparison <- bind_rows(
+
+  lapply(
+    names(valid_models),
+    function(model_name) {
+
+      m <- valid_models[[model_name]]
+
+      conv_messages <- m@optinfo$conv$lme4$messages
+
+      opt_code <- m@optinfo$conv$opt
+
+      data.frame(
+        Model = model_name,
+        N = nobs(m),
+        Parameters = attr(logLik(m), "df"),
+        AIC = AIC(m),
+        BIC = BIC(m),
+        LogLik = as.numeric(logLik(m)),
+        Singular = isSingular(m),
+        Convergence = ifelse(
+          is.null(conv_messages) &&
+            isTRUE(opt_code == 0),
+          "OK",
+          "Warning"
+        )
+      )
+    }
+  )
+)
+
+model_comparison <- model_comparison %>%
+  mutate(
+    Delta_AIC = AIC - min(AIC)
+  ) %>%
+  arrange(AIC)
+
+cat("\nModel Comparison:\n")
+
+print(
+  as.data.frame(model_comparison),
+  row.names = FALSE,
+  digits = 6
+)
+
+# ------------------------------------------------------------
+# ランダム効果の分散
+# ------------------------------------------------------------
+
+cat("\nRandom Effect Variances:\n")
+
+for (model_name in names(valid_models)) {
+
+  cat("\n----------------------------------------\n")
+  cat(model_name, "\n")
+  cat("----------------------------------------\n")
+
+  print(
+    VarCorr(valid_models[[model_name]])
+  )
+}
+
+# ------------------------------------------------------------
+# 各モデルの固定効果
+# ------------------------------------------------------------
+
+fixed_effect_comparison <- bind_rows(
+
+  lapply(
+    names(valid_models),
+    function(model_name) {
+
+      m <- valid_models[[model_name]]
+
+      coefs <- as.data.frame(
+        coef(summary(m))
+      )
+
+      coefs$Term <- rownames(coefs)
+      coefs$Model <- model_name
+
+      rownames(coefs) <- NULL
+
+      coefs
+    }
+  )
+)
+
+cat("\nFixed Effect Comparison:\n")
+
+print(
+  as.data.frame(fixed_effect_comparison),
+  row.names = FALSE,
+  digits = 6
+)
+
+# ------------------------------------------------------------
+# 推定周辺平均に基づく主要3要因の比較
+# ------------------------------------------------------------
+
+marginal_comparison <- bind_rows(
+
+  lapply(
+    names(valid_models),
+    function(model_name) {
+
+      m <- valid_models[[model_name]]
+
+      factor_names <- c(
+        "Timing",
+        "Gesture",
+        "Sound"
+      )
+
+      result <- bind_rows(
+
+        lapply(
+          factor_names,
+          function(factor_name) {
+
+            emm <- emmeans(
+              m,
+              specs = as.formula(
+                paste("~", factor_name)
+              ),
+              weights = "equal"
+            )
+
+            res <- as.data.frame(
+              summary(
+                contrast(
+                  emm,
+                  method = "revpairwise",
+                  adjust = "none"
+                )
+              )
+            )
+
+            data.frame(
+              Model = model_name,
+              Factor = factor_name,
+              Contrast = res$contrast,
+              Estimate = res$estimate,
+              SE = res$SE,
+              OR = exp(res$estimate),
+              P_raw = res$p.value
+            )
+          }
+        )
+      )
+
+      result$P_Holm <- p.adjust(
+        result$P_raw,
+        method = "holm"
+      )
+
+      result
+    }
+  )
+)
+
+cat("\nMarginal Effect Comparison:\n")
+
+print(
+  as.data.frame(marginal_comparison),
+  row.names = FALSE,
+  digits = 6
+)
+
+# ------------------------------------------------------------
+# 交互作用の比較
+# ------------------------------------------------------------
+
+interaction_comparison <- bind_rows(
+
+  lapply(
+    names(valid_models),
+    function(model_name) {
+
+      m <- valid_models[[model_name]]
+
+      jt <- as.data.frame(
+        joint_tests(
+          m,
+          weights = "equal"
+        )
+      )
+
+      jt <- jt[
+        grepl(":", jt[["model term"]]),
+        ,
+        drop = FALSE
+      ]
+
+      jt$Model <- model_name
+
+      jt$P_Holm <- p.adjust(
+        jt$p.value,
+        method = "holm"
+      )
+
+      jt
+    }
+  )
+)
+
+cat("\nInteraction Comparison:\n")
+
+print(
+  as.data.frame(interaction_comparison),
+  row.names = FALSE,
+  digits = 6
+)
+
+# ------------------------------------------------------------
+# 結果の保存
+# ------------------------------------------------------------
+
+write.csv(
+  model_comparison,
+  "results/random_slope_model_comparison.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  fixed_effect_comparison,
+  "results/random_slope_fixed_effects.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  marginal_comparison,
+  "results/random_slope_marginal_effects.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  interaction_comparison,
+  "results/random_slope_interactions.csv",
+  row.names = FALSE
+)
+
+cat("\nRandom slope analysis completed.\n")
