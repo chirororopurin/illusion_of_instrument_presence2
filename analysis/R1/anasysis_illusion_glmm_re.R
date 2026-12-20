@@ -1,20 +1,65 @@
 library(lme4)
-library(lmerTest)
 library(tidyverse)
 library(emmeans)
+library(DHARMa)
 
-# ============================================================
-# 1. データの読み込み
-# ============================================================
+options(width = 200)
+options(scipen = 0)
 
-df_long <- read.csv(
-  "・・・/illusion_long.csv",
-  stringsAsFactors = FALSE
+# 固定効果のコーディングを明示
+options(
+  contrasts = c(
+    "contr.treatment",
+    "contr.poly"
+  )
 )
 
 # ============================================================
-# 2. データの前処理
+# 1. 基本設定
 # ============================================================
+
+INPUT_FILE <- "illusion_long.csv"
+OUTPUT_DIR <- "results_R1"
+
+dir.create(
+  OUTPUT_DIR,
+  showWarnings = FALSE,
+  recursive = TRUE
+)
+
+# CSV保存用関数
+
+save_csv <- function(data, filename) {
+  write.csv(
+    data,
+    file.path(OUTPUT_DIR, filename),
+    row.names = FALSE
+  )
+}
+
+# 結果表示用関数
+
+show_results <- function(title, data) {
+
+  cat("\n========================================\n")
+  cat(title, "\n")
+  cat("========================================\n")
+
+  print(
+    as.data.frame(data),
+    row.names = FALSE,
+    digits = 6
+  )
+}
+
+# ============================================================
+# 2. データの読み込みと前処理
+# ============================================================
+
+df_long <- read.csv(
+  INPUT_FILE,
+  stringsAsFactors = FALSE
+)
 
 df_long$ID <- factor(df_long$ID)
 
@@ -33,7 +78,9 @@ df_long$Sound <- factor(
   levels = c("environment", "instrumental")
 )
 
-# データの確認
+# ------------------------------------------------------------
+# データの妥当性確認
+# ------------------------------------------------------------
 
 stopifnot(
   nrow(df_long) == 568,
@@ -41,23 +88,35 @@ stopifnot(
   all(complete.cases(df_long)),
   all(df_long$Illusion %in% c(0, 1)),
   all(table(df_long$ID) == 8),
-  all(table(
-    df_long$ID,
-    df_long$Timing,
-    df_long$Gesture,
-    df_long$Sound
-  ) == 1)
+  all(
+    table(
+      df_long$ID,
+      df_long$Timing,
+      df_long$Gesture,
+      df_long$Sound
+    ) == 1
+  )
 )
 
-cat("\nNumber of participants:\n")
-print(n_distinct(df_long$ID))
+cat("\n========================================\n")
+cat("Data Validation\n")
+cat("========================================\n")
 
-cat("\nNumber of observations:\n")
-print(nrow(df_long))
+cat(
+  "Number of participants:",
+  n_distinct(df_long$ID), "\n"
+)
 
+cat(
+  "Number of observations:",
+  nrow(df_long), "\n"
+)
+
+cat("All data validation checks passed.\n")
 
 # ============================================================
-# 3. 当初の要因別GLMM
+# 3. Reviewer 1 - Comment 2
+# 元の単一要因GLMM
 # ============================================================
 
 model_timing <- glmer(
@@ -78,12 +137,16 @@ model_sound <- glmer(
   family = binomial(link = "logit")
 )
 
+# ------------------------------------------------------------
+# 単一要因GLMMの結果抽出
+# ------------------------------------------------------------
 
-# ============================================================
-# 4. 要因別GLMMの結果を抽出
-# ============================================================
-
-extract_single_factor <- function(model, term, factor_name) {
+extract_single_factor <- function(
+    model,
+    term,
+    factor_name,
+    contrast_name
+) {
 
   coef_table <- summary(model)$coefficients
 
@@ -92,13 +155,15 @@ extract_single_factor <- function(model, term, factor_name) {
 
   data.frame(
     Factor = factor_name,
+    Contrast = contrast_name,
+    N = nobs(model),
     Estimate = estimate,
     SE = se,
     Z = coef_table[term, "z value"],
     P_raw = coef_table[term, "Pr(>|z|)"],
     OR = exp(estimate),
-    CI_lower = exp(estimate - 1.96 * se),
-    CI_upper = exp(estimate + 1.96 * se)
+    CI_lower = exp(estimate - qnorm(0.975) * se),
+    CI_upper = exp(estimate + qnorm(0.975) * se)
   )
 }
 
@@ -107,19 +172,22 @@ single_factor_results <- bind_rows(
   extract_single_factor(
     model_timing,
     "Timingincorrect",
-    "Temporal Synchrony"
+    "Temporal Synchrony",
+    "Asynchronous - Synchronous"
   ),
 
   extract_single_factor(
     model_gesture,
     "Gestureslide",
-    "Action Type"
+    "Action Type",
+    "Sliding - Drumming"
   ),
 
   extract_single_factor(
     model_sound,
     "Soundinstrumental",
-    "Sound Type"
+    "Sound Type",
+    "Instrumental - Environmental"
   )
 )
 
@@ -130,15 +198,18 @@ single_factor_results$P_Holm <- p.adjust(
   method = "holm"
 )
 
-cat("\n========================================\n")
-cat("Single-Factor GLMM Results\n")
-cat("========================================\n")
+show_results(
+  "Single-Factor GLMM Results",
+  single_factor_results
+)
 
-print(single_factor_results, digits = 6)
-
+save_csv(
+  single_factor_results,
+  "single_factor_glmm_holm.csv"
+)
 
 # ============================================================
-# 5. 3要因GLMM
+# 4. 元の3要因GLMM
 # ============================================================
 
 model_full <- glmer(
@@ -153,13 +224,57 @@ cat("========================================\n")
 
 print(summary(model_full))
 
-cat("\nSingular fit:\n")
-print(isSingular(model_full))
+# ------------------------------------------------------------
+# 固定効果の結果を表として保存
+# ------------------------------------------------------------
 
+full_coef <- as.data.frame(
+  coef(summary(model_full))
+)
+
+full_fixed_effects <- data.frame(
+  Term = rownames(full_coef),
+  Estimate = full_coef[["Estimate"]],
+  SE = full_coef[["Std. Error"]],
+  Z = full_coef[["z value"]],
+  P_raw = full_coef[["Pr(>|z|)"]]
+)
+
+full_fixed_effects <- full_fixed_effects %>%
+  mutate(
+    OR = exp(Estimate),
+    CI_lower = exp(
+      Estimate - qnorm(0.975) * SE
+    ),
+    CI_upper = exp(
+      Estimate + qnorm(0.975) * SE
+    )
+  )
+
+save_csv(
+  full_fixed_effects,
+  "full_glmm_fixed_effects.csv"
+)
+
+capture.output(
+  summary(model_full),
+  file = file.path(
+    OUTPUT_DIR,
+    "full_glmm_summary.txt"
+  )
+)
+
+save_csv(
+  as.data.frame(VarCorr(model_full)),
+  "full_glmm_random_effects.csv"
+)
 
 # ============================================================
-# 6. 推定周辺平均（Estimated Marginal Means）
+# 5. 推定周辺平均（Estimated Marginal Means）
 # ============================================================
+
+# 他の要因の水準についてロジット尺度上で均等に平均化
+# 確率尺度への逆変換は平均化の後に行う
 
 emm_timing <- emmeans(
   model_full,
@@ -179,135 +294,170 @@ emm_sound <- emmeans(
   weights = "equal"
 )
 
-cat("\n========================================\n")
-cat("Estimated Marginal Means\n")
-cat("========================================\n")
+# ------------------------------------------------------------
+# 確率尺度の推定周辺平均を抽出
+# ------------------------------------------------------------
 
-print(summary(emm_timing, type = "response"))
-print(summary(emm_gesture, type = "response"))
-print(summary(emm_sound, type = "response"))
-
-
-# ============================================================
-# 7. 推定周辺平均に基づく各要因の比較
-# ============================================================
-
-contrast_timing <- contrast(
-  emm_timing,
-  method = "revpairwise",
-  adjust = "none"
-)
-
-contrast_gesture <- contrast(
-  emm_gesture,
-  method = "revpairwise",
-  adjust = "none"
-)
-
-contrast_sound <- contrast(
-  emm_sound,
-  method = "revpairwise",
-  adjust = "none"
-)
-
-
-# ============================================================
-# 8. 比較結果を抽出
-# ============================================================
-
-extract_contrast <- function(contrast_obj, factor_name) {
+extract_emm <- function(
+    emm_obj,
+    variable,
+    factor_name,
+    level_labels
+) {
 
   result <- as.data.frame(
     summary(
-      contrast_obj,
-      infer = c(TRUE, TRUE),
-      adjust = "none"
+      emm_obj,
+      type = "response",
+      infer = c(TRUE, FALSE),
+      level = 0.95
     )
   )
 
   data.frame(
     Factor = factor_name,
-    Contrast = result$contrast,
+    Level = unname(
+      level_labels[
+        as.character(result[[variable]])
+      ]
+    ),
+    Probability = result$prob,
+    SE = result$SE,
+    CI_lower = result$asymp.LCL,
+    CI_upper = result$asymp.UCL
+  )
+}
+
+emm_results <- bind_rows(
+
+  extract_emm(
+    emm_timing,
+    "Timing",
+    "Temporal Synchrony",
+    c(
+      correct = "Synchronous",
+      incorrect = "Asynchronous"
+    )
+  ),
+
+  extract_emm(
+    emm_gesture,
+    "Gesture",
+    "Action Type",
+    c(
+      drum = "Drumming",
+      slide = "Sliding"
+    )
+  ),
+
+  extract_emm(
+    emm_sound,
+    "Sound",
+    "Sound Type",
+    c(
+      environment = "Environmental",
+      instrumental = "Instrumental"
+    )
+  )
+)
+
+show_results(
+  "Estimated Marginal Means",
+  emm_results
+)
+
+save_csv(
+  emm_results,
+  "full_glmm_estimated_marginal_means.csv"
+)
+
+# ============================================================
+# 6. 推定周辺平均に基づく3要因の比較
+# ============================================================
+
+extract_contrast <- function(
+    contrast_obj,
+    factor_name,
+    contrast_name
+) {
+
+  result <- as.data.frame(
+    summary(
+      contrast_obj,
+      infer = c(TRUE, TRUE),
+      type = "link",
+      adjust = "none",
+      level = 0.95
+    )
+  )
+
+  data.frame(
+    Factor = factor_name,
+    Contrast = contrast_name,
     Estimate = result$estimate,
     SE = result$SE,
     Z = result$z.ratio,
     P_raw = result$p.value,
     OR = exp(result$estimate),
-    CI_lower = exp(result$estimate - 1.96 * result$SE),
-    CI_upper = exp(result$estimate + 1.96 * result$SE)
+    CI_lower = exp(result$asymp.LCL),
+    CI_upper = exp(result$asymp.UCL)
   )
 }
 
 marginal_results <- bind_rows(
 
   extract_contrast(
-    contrast_timing,
-    "Temporal Synchrony"
+    contrast(
+      emm_timing,
+      method = "revpairwise",
+      adjust = "none"
+    ),
+    "Temporal Synchrony",
+    "Asynchronous - Synchronous"
   ),
 
   extract_contrast(
-    contrast_gesture,
-    "Action Type"
+    contrast(
+      emm_gesture,
+      method = "revpairwise",
+      adjust = "none"
+    ),
+    "Action Type",
+    "Sliding - Drumming"
   ),
 
   extract_contrast(
-    contrast_sound,
-    "Sound Type"
+    contrast(
+      emm_sound,
+      method = "revpairwise",
+      adjust = "none"
+    ),
+    "Sound Type",
+    "Instrumental - Environmental"
   )
 )
 
-# 3つの比較に対するHolm補正
+# 3つの周辺比較に対するHolm補正
 
 marginal_results$P_Holm <- p.adjust(
   marginal_results$P_raw,
   method = "holm"
 )
 
-cat("\n========================================\n")
-cat("Marginal Contrasts from Full GLMM\n")
-cat("========================================\n")
-
-print(marginal_results, digits = 6)
-
-
-# ============================================================
-# 9. 結果の保存
-# ============================================================
-
-dir.create(
-  "results",
-  showWarnings = FALSE
+show_results(
+  "Marginal Contrasts from Full GLMM",
+  marginal_results
 )
 
-write.csv(
-  single_factor_results,
-  "results/single_factor_glmm_holm.csv",
-  row.names = FALSE
-)
-
-write.csv(
+save_csv(
   marginal_results,
-  "results/full_glmm_marginal_contrasts_holm.csv",
-  row.names = FALSE
+  "full_glmm_marginal_contrasts_holm.csv"
 )
-
-capture.output(
-  summary(model_full),
-  file = "results/full_glmm_summary.txt"
-)
-
-cat("\nAnalysis completed.\n")
 
 # ============================================================
-# 10. Reviewer 1 - Results - Comment 3
+# 7. Reviewer 1 - Comment 3
 # 交互作用の検定
 # ============================================================
-
-cat("\n========================================\n")
-cat("Interaction Tests from Full GLMM\n")
-cat("========================================\n")
-
-# 他の要因の水準について均等に平均化した検定
 
 joint_results <- as.data.frame(
   joint_tests(
@@ -316,13 +466,25 @@ joint_results <- as.data.frame(
   )
 )
 
-print(joint_results)
+show_results(
+  "Joint Tests from Full GLMM",
+  joint_results
+)
 
-# 交互作用のみを抽出
+# 4つの交互作用を抽出
 
 interaction_results <- joint_results[
-  grepl(":", joint_results[["model term"]]),
+  grepl(
+    ":",
+    joint_results[["model term"]]
+  ),
+  ,
+  drop = FALSE
 ]
+
+stopifnot(
+  nrow(interaction_results) == 4
+)
 
 # 4つの交互作用に対するHolm補正
 
@@ -331,15 +493,27 @@ interaction_results$P_Holm <- p.adjust(
   method = "holm"
 )
 
-cat("\nInteraction Tests with Holm Correction:\n")
+show_results(
+  "Interaction Tests with Holm Correction",
+  interaction_results
+)
 
-print(interaction_results, digits = 6)
+save_csv(
+  joint_results,
+  "full_glmm_joint_tests.csv"
+)
 
+save_csv(
+  interaction_results,
+  "full_glmm_interaction_tests_holm.csv"
+)
 
 # ============================================================
-# 11. Action Type × Sound Type
+# 8. Action Type × Sound Type
 # 推定周辺平均
 # ============================================================
+
+# Temporal Synchronyの2水準について均等に平均化
 
 emm_gesture_sound <- emmeans(
   model_full,
@@ -347,23 +521,27 @@ emm_gesture_sound <- emmeans(
   weights = "equal"
 )
 
-cat("\n========================================\n")
-cat("Estimated Marginal Means:\n")
-cat("Action Type x Sound Type\n")
-cat("========================================\n")
-
 emm_gesture_sound_results <- as.data.frame(
   summary(
     emm_gesture_sound,
-    type = "response"
+    type = "response",
+    infer = c(TRUE, FALSE),
+    level = 0.95
   )
 )
 
-print(emm_gesture_sound_results)
+show_results(
+  "Estimated Marginal Means: Action Type x Sound Type",
+  emm_gesture_sound_results
+)
 
+save_csv(
+  emm_gesture_sound_results,
+  "emm_gesture_sound.csv"
+)
 
 # ============================================================
-# 12. 4条件間の事後比較
+# 9. 4条件間の事後比較
 # ============================================================
 
 posthoc_gesture_sound <- pairs(
@@ -371,107 +549,58 @@ posthoc_gesture_sound <- pairs(
   adjust = "none"
 )
 
-posthoc_results <- as.data.frame(
+posthoc_raw <- as.data.frame(
   summary(
     posthoc_gesture_sound,
     infer = c(TRUE, TRUE),
     type = "link",
-    adjust = "none"
+    adjust = "none",
+    level = 0.95
   )
 )
 
-# オッズ比と95%信頼区間
-
-posthoc_results$OR <- exp(
-  posthoc_results$estimate
+posthoc_results <- data.frame(
+  Contrast = posthoc_raw$contrast,
+  Estimate = posthoc_raw$estimate,
+  SE = posthoc_raw$SE,
+  Z = posthoc_raw$z.ratio,
+  P_raw = posthoc_raw$p.value,
+  OR = exp(posthoc_raw$estimate),
+  CI_lower = exp(posthoc_raw$asymp.LCL),
+  CI_upper = exp(posthoc_raw$asymp.UCL)
 )
 
-posthoc_results$CI_lower <- exp(
-  posthoc_results$estimate -
-    1.96 * posthoc_results$SE
+stopifnot(
+  nrow(posthoc_results) == 6
 )
 
-posthoc_results$CI_upper <- exp(
-  posthoc_results$estimate +
-    1.96 * posthoc_results$SE
-)
-
-# 6つの比較に対するHolm補正
+# 6通りの事後比較に対するHolm補正
 
 posthoc_results$P_Holm <- p.adjust(
-  posthoc_results$p.value,
+  posthoc_results$P_raw,
   method = "holm"
 )
 
-cat("\n========================================\n")
-cat("Post-hoc Pairwise Comparisons:\n")
-cat("Action Type x Sound Type\n")
-cat("========================================\n")
-
-print(posthoc_results, digits = 6)
-
-
-# ============================================================
-# 13. 分析結果の保存
-# ============================================================
-
-write.csv(
-  joint_results,
-  "results/full_glmm_joint_tests.csv",
-  row.names = FALSE
+show_results(
+  "Post-hoc Pairwise Comparisons with Holm Correction",
+  posthoc_results
 )
 
-write.csv(
-  interaction_results,
-  "results/full_glmm_interaction_tests_holm.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  emm_gesture_sound_results,
-  "results/emm_gesture_sound.csv",
-  row.names = FALSE
-)
-
-write.csv(
+save_csv(
   posthoc_results,
-  "results/posthoc_gesture_sound_holm.csv",
-  row.names = FALSE
+  "posthoc_gesture_sound_holm.csv"
 )
 
-cat("\nComment 3 analysis completed.\n")
-
-cat("\nExact post-hoc p-values:\n")
-
-print(
-  data.frame(
-    Contrast = posthoc_results$contrast,
-    P_raw = formatC(
-      posthoc_results$p.value,
-      format = "e",
-      digits = 6
-    ),
-    P_Holm = formatC(
-      posthoc_results$P_Holm,
-      format = "e",
-      digits = 6
-    )
-  ),
-  row.names = FALSE
-
 # ============================================================
-# 14. Reviewer 1 - Results - Comment 4
+# 10. Reviewer 1 - Comment 4
 # 記述統計量のためのデータ準備
 # ============================================================
-
-options(width = 200)
-
-dir.create("results", showWarnings = FALSE)
 
 df_desc <- df_long %>%
   mutate(
 
     # ファイル名と論文中の刺激IDの対応
+
     Stimulus = case_when(
       Video == "output_with_sound_A_1_1" ~ "A-1",
       Video == "output_with_sound_A_1_2" ~ "A-2",
@@ -481,7 +610,9 @@ df_desc <- df_long %>%
       Video == "output_with_sound_B_1_1" ~ "B-1",
       Video == "output_with_sound_B_1_3" ~ "B-2",
       Video == "output_with_sound_B_1_4" ~ "B-3",
-      Video == "output_with_sound_B_1_2" ~ "B-4"
+      Video == "output_with_sound_B_1_2" ~ "B-4",
+
+      TRUE ~ NA_character_
     ),
 
     Stimulus = factor(
@@ -511,26 +642,16 @@ df_desc <- df_long %>%
     )
   )
 
-
-# ------------------------------------------------------------
-# データの妥当性確認
-# ------------------------------------------------------------
-
 stopifnot(
   nrow(df_desc) == 568,
   n_distinct(df_desc$ID) == 71,
   !anyNA(df_desc$Stimulus),
-  !anyNA(df_desc$Action_Type),
-  !anyNA(df_desc$Temporal_Synchrony),
-  !anyNA(df_desc$Sound_Type),
-  all(df_desc$Illusion %in% c(0, 1)),
   all(table(df_desc$Stimulus) == 71),
   all(table(df_desc$ID, df_desc$Stimulus) == 1)
 )
 
-
 # ------------------------------------------------------------
-# 刺激IDと実験条件の対応関係を確認
+# 刺激IDと実験条件の対応確認
 # ------------------------------------------------------------
 
 expected_conditions <- data.frame(
@@ -573,7 +694,9 @@ actual_conditions <- df_desc %>%
     Temporal_Synchrony,
     Sound_Type
   ) %>%
-  mutate(across(everything(), as.character)) %>%
+  mutate(
+    across(everything(), as.character)
+  ) %>%
   arrange(Stimulus)
 
 stopifnot(
@@ -582,55 +705,54 @@ stopifnot(
     anti_join(
       actual_conditions,
       expected_conditions,
-      by = c(
-        "Stimulus",
-        "Action_Type",
-        "Temporal_Synchrony",
-        "Sound_Type"
-      )
+      by = names(expected_conditions)
     )
   ) == 0
 )
 
-cat("\n========================================\n")
-cat("Stimulus Condition Validation\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(actual_conditions),
-  row.names = FALSE
+show_results(
+  "Stimulus Condition Validation",
+  actual_conditions
 )
 
-cat("\nAll stimulus conditions are correct.\n")
-
-
-# ============================================================
-# 15. 全体の記述統計量
-# ============================================================
-
-desc_overall <- df_desc %>%
-  summarise(
-    Participants = n_distinct(ID),
-    N = n(),
-    Yes = sum(Illusion == 1),
-    No = sum(Illusion == 0),
-    Illusion_Rate = mean(Illusion) * 100
-  )
-
-cat("\n========================================\n")
-cat("Overall Descriptive Statistics\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(desc_overall),
-  row.names = FALSE,
-  digits = 5
+save_csv(
+  actual_conditions,
+  "stimulus_condition_validation.csv"
 )
 
+# ============================================================
+# 11. 記述統計量
+# ============================================================
 
-# ============================================================
-# 16. 8条件別の記述統計量
-# ============================================================
+# 共通の集計関数
+
+summarise_illusion <- function(data) {
+
+  data %>%
+    summarise(
+      Participants = n_distinct(ID),
+      N = n(),
+      Yes = sum(Illusion == 1),
+      No = sum(Illusion == 0),
+      Illusion_Rate = mean(Illusion) * 100,
+      .groups = "drop"
+    )
+}
+
+# ------------------------------------------------------------
+# 全体
+# ------------------------------------------------------------
+
+desc_overall <- summarise_illusion(df_desc)
+
+show_results(
+  "Overall Descriptive Statistics",
+  desc_overall
+)
+
+# ------------------------------------------------------------
+# 8条件別
+# ------------------------------------------------------------
 
 desc_stimuli <- df_desc %>%
   group_by(
@@ -639,35 +761,17 @@ desc_stimuli <- df_desc %>%
     Temporal_Synchrony,
     Sound_Type
   ) %>%
-  summarise(
-    N = n(),
-    Yes = sum(Illusion == 1),
-    No = sum(Illusion == 0),
-    Illusion_Rate = mean(Illusion) * 100,
-    .groups = "drop"
-  ) %>%
+  summarise_illusion() %>%
   arrange(Stimulus)
 
 stopifnot(
   nrow(desc_stimuli) == 8,
-  all(desc_stimuli$N == 71),
-  sum(desc_stimuli$N) == 568
+  all(desc_stimuli$N == 71)
 )
 
-cat("\n========================================\n")
-cat("Descriptive Statistics: Eight Stimuli\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(desc_stimuli),
-  row.names = FALSE,
-  digits = 5
-)
-
-
-# ============================================================
-# 17. 実験要因別の記述統計量
-# ============================================================
+# ------------------------------------------------------------
+# 実験要因別
+# ------------------------------------------------------------
 
 summarise_factor <- function(
     data,
@@ -676,14 +780,10 @@ summarise_factor <- function(
 ) {
 
   data %>%
-    group_by(Level = .data[[variable]]) %>%
-    summarise(
-      N = n(),
-      Yes = sum(Illusion == 1),
-      No = sum(Illusion == 0),
-      Illusion_Rate = mean(Illusion) * 100,
-      .groups = "drop"
+    group_by(
+      Level = .data[[variable]]
     ) %>%
+    summarise_illusion() %>%
     mutate(
       Factor = factor_name,
       Level = as.character(Level)
@@ -691,13 +791,13 @@ summarise_factor <- function(
     select(
       Factor,
       Level,
+      Participants,
       N,
       Yes,
       No,
       Illusion_Rate
     )
 }
-
 
 desc_factors <- bind_rows(
 
@@ -725,19 +825,38 @@ stopifnot(
   all(desc_factors$N == 284)
 )
 
-cat("\n========================================\n")
-cat("Descriptive Statistics: Experimental Factors\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(desc_factors),
-  row.names = FALSE,
-  digits = 5
+show_results(
+  "Descriptive Statistics: Experimental Factors",
+  desc_factors
 )
 
+# ------------------------------------------------------------
+# Action Type × Sound Type
+# ------------------------------------------------------------
+
+desc_gesture_sound <- df_desc %>%
+  group_by(
+    Action_Type,
+    Sound_Type
+  ) %>%
+  summarise_illusion() %>%
+  arrange(
+    Sound_Type,
+    Action_Type
+  )
+
+stopifnot(
+  nrow(desc_gesture_sound) == 4,
+  all(desc_gesture_sound$N == 142)
+)
+
+show_results(
+  "Descriptive Statistics: Action Type x Sound Type",
+  desc_gesture_sound
+)
 
 # ============================================================
-# 18. 実測発生率の差（percentage points）
+# 12. 実測発生率の差（percentage points）
 # ============================================================
 
 get_rate <- function(
@@ -756,7 +875,6 @@ get_rate <- function(
 
   result
 }
-
 
 desc_differences <- data.frame(
 
@@ -803,57 +921,18 @@ desc_differences <- data.frame(
   )
 )
 
-cat("\n========================================\n")
-cat("Observed Differences in Percentage Points\n")
-cat("========================================\n")
-
-print(
-  desc_differences,
-  row.names = FALSE,
-  digits = 5
+show_results(
+  "Observed Differences in Percentage Points",
+  desc_differences
 )
 
-
 # ============================================================
-# 19. 動作の種類 × 音の種類別の記述統計量
+# 13. 8条件別の95%信頼区間（Wilson法）
 # ============================================================
 
-desc_gesture_sound <- df_desc %>%
-  group_by(
-    Action_Type,
-    Sound_Type
-  ) %>%
-  summarise(
-    N = n(),
-    Yes = sum(Illusion == 1),
-    No = sum(Illusion == 0),
-    Illusion_Rate = mean(Illusion) * 100,
-    .groups = "drop"
-  ) %>%
-  arrange(
-    Sound_Type,
-    Action_Type
-  )
-
-stopifnot(
-  nrow(desc_gesture_sound) == 4,
-  all(desc_gesture_sound$N == 142)
-)
-
-cat("\n========================================\n")
-cat("Descriptive Statistics: Action Type x Sound Type\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(desc_gesture_sound),
-  row.names = FALSE,
-  digits = 5
-)
-
-
-# ============================================================
-# 20. 8条件別の95%信頼区間（Wilson法）
-# ============================================================
+# 各条件は参加者1名につき1回答
+# 複数条件を集約した反復測定データには
+# 単純な二項分布のWilson CIを適用しない
 
 wilson_ci <- function(
     yes,
@@ -881,7 +960,6 @@ wilson_ci <- function(
   ) / denominator
 
   data.frame(
-
     CI_lower = pmax(
       0,
       center - half_width
@@ -894,7 +972,6 @@ wilson_ci <- function(
   )
 }
 
-
 desc_stimuli <- bind_cols(
 
   desc_stimuli,
@@ -905,19 +982,42 @@ desc_stimuli <- bind_cols(
   )
 )
 
-cat("\n========================================\n")
-cat("Eight Stimuli with 95% Wilson Confidence Intervals\n")
-cat("========================================\n")
-
-print(
-  as.data.frame(desc_stimuli),
-  row.names = FALSE,
-  digits = 5
+show_results(
+  "Eight Stimuli with 95% Wilson Confidence Intervals",
+  desc_stimuli
 )
 
+# ------------------------------------------------------------
+# 記述統計量の保存
+# ------------------------------------------------------------
+
+save_csv(
+  desc_overall,
+  "descriptive_overall.csv"
+)
+
+save_csv(
+  desc_stimuli,
+  "descriptive_eight_stimuli.csv"
+)
+
+save_csv(
+  desc_factors,
+  "descriptive_factors.csv"
+)
+
+save_csv(
+  desc_differences,
+  "descriptive_rate_differences.csv"
+)
+
+save_csv(
+  desc_gesture_sound,
+  "descriptive_gesture_sound.csv"
+)
 
 # ============================================================
-# 21. グラフ1：8条件の錯覚発生率
+# 14. グラフ1：8条件の錯覚発生率
 # ============================================================
 
 dodge <- position_dodge(width = 0.8)
@@ -999,25 +1099,20 @@ p_stimuli <- ggplot(
 
   theme(
     legend.position = "bottom",
-
     strip.background = element_blank(),
-
     strip.text = element_text(
       face = "bold"
     ),
-
     axis.text = element_text(
       color = "black"
     ),
-
     plot.margin = margin(
       10, 15, 10, 10
     )
   )
 
-
 # ============================================================
-# 22. グラフ2：動作の種類 × 音の種類
+# 15. グラフ2：Action Type × Sound Type
 # ============================================================
 
 p_interaction <- ggplot(
@@ -1041,6 +1136,22 @@ p_interaction <- ggplot(
 
   geom_point(
     size = 3.5
+  ) +
+
+  geom_text(
+    aes(
+      label = sprintf(
+        "%.1f%%",
+        Illusion_Rate
+      ),
+      vjust = ifelse(
+        Action_Type == "Sliding",
+        -1.2,
+        1.8
+      )
+    ),
+    size = 3.5,
+    show.legend = FALSE
   ) +
 
   scale_color_manual(
@@ -1067,12 +1178,13 @@ p_interaction <- ggplot(
   scale_y_continuous(
     breaks = seq(0, 100, 20),
     expand = expansion(
-      mult = c(0, 0.05)
+      mult = c(0, 0)
     )
   ) +
 
   coord_cartesian(
-    ylim = c(0, 100)
+    ylim = c(0, 110),
+    clip = "off"
   ) +
 
   labs(
@@ -1089,171 +1201,279 @@ p_interaction <- ggplot(
 
   theme(
     legend.position = "bottom",
-
     axis.text = element_text(
       color = "black"
+    ),
+    plot.margin = margin(
+      10, 15, 10, 10
     )
   )
 
-
 # ============================================================
-# 23. 分析結果の保存
+# 16. グラフの保存
 # ============================================================
 
-# ------------------------------------------------------------
-# CSVファイルの保存
-# ------------------------------------------------------------
+save_plot <- function(
+    plot,
+    filename,
+    width,
+    height
+) {
 
-write.csv(
-  actual_conditions,
-  "results/stimulus_condition_validation.csv",
-  row.names = FALSE
-)
+  ggsave(
+    filename = file.path(
+      OUTPUT_DIR,
+      paste0(filename, ".pdf")
+    ),
+    plot = plot,
+    width = width,
+    height = height,
+    units = "in",
+    bg = "white"
+  )
 
-write.csv(
-  desc_overall,
-  "results/descriptive_overall.csv",
-  row.names = FALSE
-)
+  ggsave(
+    filename = file.path(
+      OUTPUT_DIR,
+      paste0(filename, ".png")
+    ),
+    plot = plot,
+    width = width,
+    height = height,
+    units = "in",
+    dpi = 300,
+    bg = "white"
+  )
+}
 
-write.csv(
-  desc_stimuli,
-  "results/descriptive_eight_stimuli.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  desc_factors,
-  "results/descriptive_factors.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  desc_differences,
-  "results/descriptive_rate_differences.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  desc_gesture_sound,
-  "results/descriptive_gesture_sound.csv",
-  row.names = FALSE
-)
-
-
-# ------------------------------------------------------------
-# グラフ1の保存
-# ------------------------------------------------------------
-
-ggsave(
-  filename = "results/observed_illusion_rates.pdf",
-  plot = p_stimuli,
+save_plot(
+  p_stimuli,
+  "observed_illusion_rates",
   width = 8,
-  height = 4.5,
-  units = "in",
-  bg = "white"
+  height = 4.5
 )
 
-ggsave(
-  filename = "results/observed_illusion_rates.png",
-  plot = p_stimuli,
-  width = 8,
-  height = 4.5,
-  units = "in",
-  dpi = 300,
-  bg = "white"
-)
-
-
-# ------------------------------------------------------------
-# グラフ2の保存
-# ------------------------------------------------------------
-
-ggsave(
-  filename = "results/observed_interaction.pdf",
-  plot = p_interaction,
+save_plot(
+  p_interaction,
+  "observed_interaction",
   width = 5,
-  height = 4.5,
-  units = "in",
-  bg = "white"
+  height = 4.5
 )
-
-ggsave(
-  filename = "results/observed_interaction.png",
-  plot = p_interaction,
-  width = 5,
-  height = 4.5,
-  units = "in",
-  dpi = 300,
-  bg = "white"
-)
-
 
 # ============================================================
-# 24. 分析完了
+# 17. GLMMの収束状況・特異適合の確認
 # ============================================================
 
-cat("\n========================================\n")
-cat("Comment 4 analysis completed.\n")
-cat("========================================\n")
+all_models <- list(
+  Single_Timing = model_timing,
+  Single_Gesture = model_gesture,
+  Single_Sound = model_sound,
+  Full_Factorial = model_full
+)
 
-cat("\nGenerated files:\n")
+model_status <- bind_rows(
 
-print(
-  list.files(
-    "results",
-    pattern = "^(descriptive_|observed_|stimulus_condition)"
+  lapply(
+    names(all_models),
+    function(model_name) {
+
+      m <- all_models[[model_name]]
+
+      conv_messages <- m@optinfo$conv$lme4$messages
+      opt_code <- m@optinfo$conv$opt
+
+      data.frame(
+        Model = model_name,
+        Participants = n_distinct(
+          model.frame(m)$ID
+        ),
+        N = nobs(m),
+        AIC = AIC(m),
+        BIC = BIC(m),
+        LogLik = as.numeric(logLik(m)),
+        Singular = isSingular(m),
+        Converged = (
+          is.null(conv_messages) &&
+            isTRUE(opt_code == 0)
+        ),
+        Convergence_Message = if (
+          is.null(conv_messages)
+        ) {
+          "None"
+        } else {
+          paste(
+            conv_messages,
+            collapse = "; "
+          )
+        }
+      )
+    }
   )
 )
 
+show_results(
+  "GLMM Convergence and Model Status",
+  model_status
+)
+
+save_csv(
+  model_status,
+  "glmm_model_status.csv"
+)
+
+if (
+  any(!model_status$Converged) ||
+    any(model_status$Singular)
+) {
+  warning(
+    "At least one GLMM requires further inspection."
+  )
+}
 
 # ============================================================
-# 23. GLMM Model Diagnostics
+# 18. DHARMaによるGLMMの残差診断
 # ============================================================
 
-library(DHARMa)
-
-cat("\n========================================\n")
-cat("GLMM Model Diagnostics\n")
-cat("========================================\n")
-
-# 収束状況
-cat("\nConvergence messages:\n")
-print(model_full@optinfo$conv$lme4$messages)
-
-# Singular fit
-cat("\nSingular fit:\n")
-print(isSingular(model_full))
-
-# シミュレーションベースの残差
-set.seed(42)
+# 主分析である3要因GLMMを診断する
+# DHARMa 0.5.1を想定
+# ランダム効果を条件付けたシミュレーション
 
 sim_residuals <- simulateResiduals(
   fittedModel = model_full,
-  n = 1000
+  n = 1000,
+  seed = 42,
+  simulateREs = "conditional"
 )
 
+# ------------------------------------------------------------
 # 残差の一様性
-cat("\nUniformity Test:\n")
-print(testUniformity(sim_residuals))
+# ------------------------------------------------------------
 
-# 過分散・過小分散
-cat("\nDispersion Test:\n")
-print(testDispersion(sim_residuals))
-
-# 外れ値
-cat("\nOutlier Test:\n")
-print(testOutliers(sim_residuals))
-
-# 診断図の保存
-dir.create(
-  "results",
-  showWarnings = FALSE,
-  recursive = TRUE
+uniformity_test <- testUniformity(
+  sim_residuals,
+  plot = FALSE
 )
+
+# ------------------------------------------------------------
+# 過分散・過小分散
+# ------------------------------------------------------------
+
+dispersion_test <- testDispersion(
+  sim_residuals,
+  plot = FALSE
+)
+
+# ------------------------------------------------------------
+# 外れ値
+# ------------------------------------------------------------
+
+outlier_test <- testOutliers(
+  sim_residuals,
+  plot = FALSE
+)
+
+cat("\n========================================\n")
+cat("DHARMa Residual Diagnostics\n")
+cat("========================================\n")
+
+print(uniformity_test)
+print(dispersion_test)
+print(outlier_test)
+
+diagnostic_results <- data.frame(
+  Test = c(
+    "Uniformity",
+    "Dispersion",
+    "Outliers"
+  ),
+
+  Statistic = c(
+    unname(uniformity_test$statistic),
+    unname(dispersion_test$statistic),
+    unname(outlier_test$statistic)
+  ),
+
+  P_value = c(
+    uniformity_test$p.value,
+    dispersion_test$p.value,
+    outlier_test$p.value
+  )
+)
+
+show_results(
+  "Residual Diagnostic Test Summary",
+  diagnostic_results
+)
+
+save_csv(
+  diagnostic_results,
+  "glmm_diagnostic_tests.csv"
+)
+
+# ============================================================
+# 19. 8つの実験条件別の残差診断
+# ============================================================
+
+condition_factor <- interaction(
+  df_long$Gesture,
+  df_long$Timing,
+  df_long$Sound,
+  drop = TRUE
+)
+
+condition_test <- testCategorical(
+  sim_residuals,
+  catPred = condition_factor,
+  plot = FALSE
+)
+
+cat("\n========================================\n")
+cat("Residual Diagnostics by Experimental Condition\n")
+cat("========================================\n")
+
+print(condition_test)
+
+condition_diagnostics <- data.frame(
+  Condition = levels(condition_factor),
+
+  P_raw = unname(
+    condition_test$uniformity$p.value
+  ),
+
+  P_Holm = p.adjust(
+    condition_test$uniformity$p.value,
+    method = "holm"
+  )
+)
+
+show_results(
+  "Condition-specific Uniformity Tests",
+  condition_diagnostics
+)
+
+save_csv(
+  condition_diagnostics,
+  "glmm_condition_diagnostic_tests.csv"
+)
+
+save_csv(
+  as.data.frame(condition_test$homogeneity),
+  "glmm_residual_homogeneity_test.csv"
+)
+
+# ============================================================
+# 20. 診断図の保存
+# ============================================================
+
+# ------------------------------------------------------------
+# 全体の診断図
+# ------------------------------------------------------------
 
 pdf(
-  "results/glmm_diagnostics.pdf",
+  file.path(
+    OUTPUT_DIR,
+    "glmm_diagnostics.pdf"
+  ),
   width = 10,
   height = 5
 )
@@ -1263,7 +1483,10 @@ plot(sim_residuals)
 dev.off()
 
 png(
-  "results/glmm_diagnostics.png",
+  file.path(
+    OUTPUT_DIR,
+    "glmm_diagnostics.png"
+  ),
   width = 3000,
   height = 1500,
   res = 300
@@ -1273,621 +1496,125 @@ plot(sim_residuals)
 
 dev.off()
 
-cat("\nGLMM diagnostics completed.\n")
-  # ============================================================
-# 26. Random Slope Model Comparison
-# ============================================================
-
-cat("\n========================================\n")
-cat("Random Slope Model Comparison\n")
-cat("========================================\n")
-
 # ------------------------------------------------------------
-# ランダムスロープ用の数値変数
+# 条件別の診断図
 # ------------------------------------------------------------
-
-df_slope <- df_long %>%
-  mutate(
-    Timing_c = ifelse(Timing == "correct", 0.5, -0.5),
-    Gesture_c = ifelse(Gesture == "slide", 0.5, -0.5),
-    Sound_c = ifelse(Sound == "instrumental", 0.5, -0.5)
-  )
-
-# ------------------------------------------------------------
-# モデルの設定
-# ------------------------------------------------------------
-
-ctrl <- glmerControl(
-  optimizer = "bobyqa",
-  optCtrl = list(maxfun = 200000)
-)
-
-model_formulas <- list(
-
-  Random_Intercept =
-    Illusion ~ Timing * Gesture * Sound +
-    (1 | ID),
-
-  Timing_Slope =
-    Illusion ~ Timing * Gesture * Sound +
-    (1 + Timing_c || ID),
-
-  Gesture_Slope =
-    Illusion ~ Timing * Gesture * Sound +
-    (1 + Gesture_c || ID),
-
-  Sound_Slope =
-    Illusion ~ Timing * Gesture * Sound +
-    (1 + Sound_c || ID),
-
-  All_Main_Effect_Slopes =
-    Illusion ~ Timing * Gesture * Sound +
-    (1 + Timing_c + Gesture_c + Sound_c || ID)
-)
-
-# ------------------------------------------------------------
-# 各モデルの推定
-# ------------------------------------------------------------
-
-models <- lapply(
-  model_formulas,
-  function(f) {
-
-    tryCatch(
-
-      glmer(
-        formula = f,
-        data = df_slope,
-        family = binomial(link = "logit"),
-        control = ctrl
-      ),
-
-      error = function(e) {
-        message(conditionMessage(e))
-        return(NULL)
-      }
-    )
-  }
-)
-
-# 推定に成功したモデル
-valid_models <- models[
-  !vapply(models, is.null, logical(1))
-]
-
-# ------------------------------------------------------------
-# モデルの比較
-# ------------------------------------------------------------
-
-model_comparison <- bind_rows(
-
-  lapply(
-    names(valid_models),
-    function(model_name) {
-
-      m <- valid_models[[model_name]]
-
-      conv_messages <- m@optinfo$conv$lme4$messages
-
-      opt_code <- m@optinfo$conv$opt
-
-      data.frame(
-        Model = model_name,
-        N = nobs(m),
-        Parameters = attr(logLik(m), "df"),
-        AIC = AIC(m),
-        BIC = BIC(m),
-        LogLik = as.numeric(logLik(m)),
-        Singular = isSingular(m),
-        Convergence = ifelse(
-          is.null(conv_messages) &&
-            isTRUE(opt_code == 0),
-          "OK",
-          "Warning"
-        )
-      )
-    }
-  )
-)
-
-model_comparison <- model_comparison %>%
-  mutate(
-    Delta_AIC = AIC - min(AIC)
-  ) %>%
-  arrange(AIC)
-
-cat("\nModel Comparison:\n")
-
-print(
-  as.data.frame(model_comparison),
-  row.names = FALSE,
-  digits = 6
-)
-
-# ------------------------------------------------------------
-# ランダム効果の分散
-# ------------------------------------------------------------
-
-cat("\nRandom Effect Variances:\n")
-
-for (model_name in names(valid_models)) {
-
-  cat("\n----------------------------------------\n")
-  cat(model_name, "\n")
-  cat("----------------------------------------\n")
-
-  print(
-    VarCorr(valid_models[[model_name]])
-  )
-}
-
-# ------------------------------------------------------------
-# 各モデルの固定効果
-# ------------------------------------------------------------
-
-fixed_effect_comparison <- bind_rows(
-
-  lapply(
-    names(valid_models),
-    function(model_name) {
-
-      m <- valid_models[[model_name]]
-
-      coefs <- as.data.frame(
-        coef(summary(m))
-      )
-
-      coefs$Term <- rownames(coefs)
-      coefs$Model <- model_name
-
-      rownames(coefs) <- NULL
-
-      coefs
-    }
-  )
-)
-
-cat("\nFixed Effect Comparison:\n")
-
-print(
-  as.data.frame(fixed_effect_comparison),
-  row.names = FALSE,
-  digits = 6
-)
-
-# ------------------------------------------------------------
-# 推定周辺平均に基づく主要3要因の比較
-# ------------------------------------------------------------
-
-marginal_comparison <- bind_rows(
-
-  lapply(
-    names(valid_models),
-    function(model_name) {
-
-      m <- valid_models[[model_name]]
-
-      factor_names <- c(
-        "Timing",
-        "Gesture",
-        "Sound"
-      )
-
-      result <- bind_rows(
-
-        lapply(
-          factor_names,
-          function(factor_name) {
-
-            emm <- emmeans(
-              m,
-              specs = as.formula(
-                paste("~", factor_name)
-              ),
-              weights = "equal"
-            )
-
-            res <- as.data.frame(
-              summary(
-                contrast(
-                  emm,
-                  method = "revpairwise",
-                  adjust = "none"
-                )
-              )
-            )
-
-            data.frame(
-              Model = model_name,
-              Factor = factor_name,
-              Contrast = res$contrast,
-              Estimate = res$estimate,
-              SE = res$SE,
-              OR = exp(res$estimate),
-              P_raw = res$p.value
-            )
-          }
-        )
-      )
-
-      result$P_Holm <- p.adjust(
-        result$P_raw,
-        method = "holm"
-      )
-
-      result
-    }
-  )
-)
-
-cat("\nMarginal Effect Comparison:\n")
-
-print(
-  as.data.frame(marginal_comparison),
-  row.names = FALSE,
-  digits = 6
-)
-
-# ------------------------------------------------------------
-# 交互作用の比較
-# ------------------------------------------------------------
-
-interaction_comparison <- bind_rows(
-
-  lapply(
-    names(valid_models),
-    function(model_name) {
-
-      m <- valid_models[[model_name]]
-
-      jt <- as.data.frame(
-        joint_tests(
-          m,
-          weights = "equal"
-        )
-      )
-
-      jt <- jt[
-        grepl(":", jt[["model term"]]),
-        ,
-        drop = FALSE
-      ]
-
-      jt$Model <- model_name
-
-      jt$P_Holm <- p.adjust(
-        jt$p.value,
-        method = "holm"
-      )
-
-      jt
-    }
-  )
-)
-
-cat("\nInteraction Comparison:\n")
-
-print(
-  as.data.frame(interaction_comparison),
-  row.names = FALSE,
-  digits = 6
-)
-
-# ------------------------------------------------------------
-# 結果の保存
-# ------------------------------------------------------------
-
-write.csv(
-  model_comparison,
-  "results/random_slope_model_comparison.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  fixed_effect_comparison,
-  "results/random_slope_fixed_effects.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  marginal_comparison,
-  "results/random_slope_marginal_effects.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  interaction_comparison,
-  "results/random_slope_interactions.csv",
-  row.names = FALSE
-)
-
-cat("\nRandom slope analysis completed.\n")
-
-
-
-
-
-# ============================================================
-# 27. Sound Random Slope Model: Final Validation
-# ============================================================
-
-cat("\n========================================\n")
-cat("Sound Random Slope Model: Final Validation\n")
-cat("========================================\n")
-
-model_sound_slope <- valid_models[["Sound_Slope"]]
-
-stopifnot(
-  !is.null(model_sound_slope),
-  !isSingular(model_sound_slope),
-  is.null(model_sound_slope@optinfo$conv$lme4$messages),
-  isTRUE(model_sound_slope@optinfo$conv$opt == 0)
-)
-
-# ------------------------------------------------------------
-# 1. Model Summary
-# ------------------------------------------------------------
-
-cat("\nSound Slope Model Summary:\n")
-print(summary(model_sound_slope))
-
-# ------------------------------------------------------------
-# 2. DHARMa Diagnostics
-# ------------------------------------------------------------
-
-library(DHARMa)
-
-set.seed(42)
-
-sound_residuals <- simulateResiduals(
-  fittedModel = model_sound_slope,
-  n = 1000,
-  seed = 42
-)
-
-cat("\nUniformity Test:\n")
-print(testUniformity(sound_residuals))
-
-cat("\nDispersion Test:\n")
-print(testDispersion(sound_residuals))
-
-cat("\nOutlier Test:\n")
-print(testOutliers(sound_residuals))
-
-# 8つの実験条件ごとの残差診断
-
-condition_factor <- interaction(
-  df_slope$Gesture,
-  df_slope$Timing,
-  df_slope$Sound,
-  drop = TRUE
-)
-
-cat("\nResidual Tests by Experimental Condition:\n")
-
-condition_test <- testCategorical(
-  sound_residuals,
-  catPred = condition_factor,
-  plot = FALSE
-)
-
-print(condition_test)
-
-# 診断図の保存
-
-png(
-  "results/sound_slope_diagnostics.png",
-  width = 1800,
-  height = 900,
-  res = 150
-)
-
-plot(sound_residuals)
-
-dev.off()
 
 pdf(
-  "results/sound_slope_diagnostics.pdf",
+  file.path(
+    OUTPUT_DIR,
+    "glmm_condition_diagnostics.pdf"
+  ),
   width = 12,
   height = 6
 )
 
-plot(sound_residuals)
+invisible(
+  testCategorical(
+    sim_residuals,
+    catPred = condition_factor,
+    plot = TRUE
+  )
+)
 
 dev.off()
-
-# 条件別診断図
 
 png(
-  "results/sound_slope_condition_diagnostics.png",
-  width = 1800,
-  height = 1000,
-  res = 150
+  file.path(
+    OUTPUT_DIR,
+    "glmm_condition_diagnostics.png"
+  ),
+  width = 3600,
+  height = 1800,
+  res = 300
 )
 
-testCategorical(
-  sound_residuals,
-  catPred = condition_factor,
-  plot = TRUE
+invisible(
+  testCategorical(
+    sim_residuals,
+    catPred = condition_factor,
+    plot = TRUE
+  )
 )
 
 dev.off()
 
 # ------------------------------------------------------------
-# 3. Estimated Marginal Means and Contrasts
+# 診断結果の詳細をテキストで保存
 # ------------------------------------------------------------
 
-factor_names <- c(
-  "Timing",
-  "Gesture",
-  "Sound"
-)
+capture.output(
 
-sound_slope_marginal <- bind_rows(
+  cat("Full Factorial GLMM Diagnostics\n\n"),
 
-  lapply(
-    factor_names,
-    function(factor_name) {
+  print(model_status),
 
-      emm <- emmeans(
-        model_sound_slope,
-        specs = as.formula(
-          paste("~", factor_name)
-        ),
-        weights = "equal"
-      )
+  cat("\nUniformity Test\n"),
+  print(uniformity_test),
 
-      cat("\nEstimated Marginal Means:", factor_name, "\n")
+  cat("\nDispersion Test\n"),
+  print(dispersion_test),
 
-      print(
-        summary(emm, type = "response")
-      )
+  cat("\nOutlier Test\n"),
+  print(outlier_test),
 
-      res <- as.data.frame(
-        summary(
-          contrast(
-            emm,
-            method = "revpairwise",
-            adjust = "none"
-          ),
-          infer = c(TRUE, TRUE),
-          type = "link"
-        )
-      )
+  cat("\nCondition-specific Tests\n"),
+  print(condition_test),
 
-      data.frame(
-        Factor = factor_name,
-        Contrast = res$contrast,
-        Estimate = res$estimate,
-        SE = res$SE,
-        Z = res$z.ratio,
-        OR = exp(res$estimate),
-        CI_lower = exp(
-          res$estimate - 1.96 * res$SE
-        ),
-        CI_upper = exp(
-          res$estimate + 1.96 * res$SE
-        ),
-        P_raw = res$p.value
-      )
-    }
+  file = file.path(
+    OUTPUT_DIR,
+    "glmm_diagnostics_summary.txt"
   )
 )
 
-sound_slope_marginal$P_Holm <- p.adjust(
-  sound_slope_marginal$P_raw,
-  method = "holm"
-)
+# ============================================================
+# 21. モデル・実行環境の保存
+# ============================================================
 
-cat("\nMarginal Contrasts with Holm Correction:\n")
-
-print(
-  as.data.frame(sound_slope_marginal),
-  row.names = FALSE,
-  digits = 6
-)
-
-# ------------------------------------------------------------
-# 4. Action Type x Sound Type
-# ------------------------------------------------------------
-
-emm_sound_slope_interaction <- emmeans(
-  model_sound_slope,
-  ~ Gesture * Sound,
-  weights = "equal"
-)
-
-emm_sound_slope_results <- as.data.frame(
-  summary(
-    emm_sound_slope_interaction,
-    type = "response"
+saveRDS(
+  all_models,
+  file.path(
+    OUTPUT_DIR,
+    "rq1_glmm_models.rds"
   )
 )
 
-cat("\nEstimated Marginal Means: Action Type x Sound Type\n")
-
-print(emm_sound_slope_results)
-
-# ------------------------------------------------------------
-# 5. Post-hoc Pairwise Comparisons
-# ------------------------------------------------------------
-
-sound_slope_posthoc <- as.data.frame(
-  summary(
-    pairs(
-      emm_sound_slope_interaction,
-      adjust = "none"
-    ),
-    infer = c(TRUE, TRUE),
-    type = "link"
+capture.output(
+  sessionInfo(),
+  file = file.path(
+    OUTPUT_DIR,
+    "session_info.txt"
   )
 )
 
-sound_slope_posthoc$OR <- exp(
-  sound_slope_posthoc$estimate
+# ============================================================
+# 22. 分析完了
+# ============================================================
+
+cat("\n========================================\n")
+cat("RQ1 Analysis Completed\n")
+cat("========================================\n")
+
+cat("\nPrimary model:\n")
+print(formula(model_full))
+
+cat(
+  "\nNumber of participants:",
+  n_distinct(df_long$ID),
+  "\n"
 )
 
-sound_slope_posthoc$CI_lower <- exp(
-  sound_slope_posthoc$estimate -
-    1.96 * sound_slope_posthoc$SE
+cat(
+  "Number of observations:",
+  nrow(df_long),
+  "\n"
 )
 
-sound_slope_posthoc$CI_upper <- exp(
-  sound_slope_posthoc$estimate +
-    1.96 * sound_slope_posthoc$SE
-)
+cat("\nOutput directory:\n")
+cat(OUTPUT_DIR, "\n")
 
-sound_slope_posthoc$P_Holm <- p.adjust(
-  sound_slope_posthoc$p.value,
-  method = "holm"
-)
-
-cat("\nPost-hoc Comparisons with Holm Correction:\n")
+cat("\nGenerated files:\n")
 
 print(
-  sound_slope_posthoc,
-  digits = 6
+  list.files(OUTPUT_DIR)
 )
-
-cat("\nExact Post-hoc P-values:\n")
-
-print(
-  data.frame(
-    Contrast = sound_slope_posthoc$contrast,
-    P_raw = formatC(
-      sound_slope_posthoc$p.value,
-      format = "e",
-      digits = 6
-    ),
-    P_Holm = formatC(
-      sound_slope_posthoc$P_Holm,
-      format = "e",
-      digits = 6
-    )
-  ),
-  row.names = FALSE
-)
-
-# ------------------------------------------------------------
-# 6. Save Results
-# ------------------------------------------------------------
-
-write.csv(
-  sound_slope_marginal,
-  "results/sound_slope_marginal_contrasts.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  emm_sound_slope_results,
-  "results/sound_slope_emm_gesture_sound.csv",
-  row.names = FALSE
-)
-
-write.csv(
-  sound_slope_posthoc,
-  "results/sound_slope_posthoc_holm.csv",
-  row.names = FALSE
-)
-
-cat("\nSound slope model validation completed.\n")
