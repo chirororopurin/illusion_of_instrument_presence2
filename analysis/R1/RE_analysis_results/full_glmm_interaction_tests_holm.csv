@@ -1,0 +1,5 @@
+"model term","df1","df2","F.ratio","Chisq","p.value","P_Holm"
+"Timing:Gesture",1,Inf,0.085,0.085,0.770924671074508,1
+"Timing:Sound",1,Inf,1.819,1.819,0.177373454196078,0.532120362588234
+"Gesture:Sound",1,Inf,9.721,9.721,0.00182217033931678,0.0072886813572671
+"Timing:Gesture:Sound",1,Inf,0.203,0.203,0.65210451591314,1
