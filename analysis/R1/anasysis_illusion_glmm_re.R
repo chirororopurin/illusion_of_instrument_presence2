@@ -1205,3 +1205,72 @@ print(
     pattern = "^(descriptive_|observed_|stimulus_condition)"
   )
 )
+
+
+# ============================================================
+# 23. GLMM Model Diagnostics
+# ============================================================
+
+library(DHARMa)
+
+cat("\n========================================\n")
+cat("GLMM Model Diagnostics\n")
+cat("========================================\n")
+
+# 収束状況
+cat("\nConvergence messages:\n")
+print(model_full@optinfo$conv$lme4$messages)
+
+# Singular fit
+cat("\nSingular fit:\n")
+print(isSingular(model_full))
+
+# シミュレーションベースの残差
+set.seed(42)
+
+sim_residuals <- simulateResiduals(
+  fittedModel = model_full,
+  n = 1000
+)
+
+# 残差の一様性
+cat("\nUniformity Test:\n")
+print(testUniformity(sim_residuals))
+
+# 過分散・過小分散
+cat("\nDispersion Test:\n")
+print(testDispersion(sim_residuals))
+
+# 外れ値
+cat("\nOutlier Test:\n")
+print(testOutliers(sim_residuals))
+
+# 診断図の保存
+dir.create(
+  "results",
+  showWarnings = FALSE,
+  recursive = TRUE
+)
+
+pdf(
+  "results/glmm_diagnostics.pdf",
+  width = 10,
+  height = 5
+)
+
+plot(sim_residuals)
+
+dev.off()
+
+png(
+  "results/glmm_diagnostics.png",
+  width = 3000,
+  height = 1500,
+  res = 300
+)
+
+plot(sim_residuals)
+
+dev.off()
+
+cat("\nGLMM diagnostics completed.\n")
