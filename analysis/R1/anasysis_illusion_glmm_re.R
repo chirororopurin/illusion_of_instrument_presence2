@@ -297,3 +297,146 @@ capture.output(
 )
 
 cat("\nAnalysis completed.\n")
+
+# ============================================================
+# 10. Reviewer 1 - Results - Comment 3
+# 交互作用の検定
+# ============================================================
+
+cat("\n========================================\n")
+cat("Interaction Tests from Full GLMM\n")
+cat("========================================\n")
+
+# 他の要因の水準について均等に平均化した検定
+
+joint_results <- as.data.frame(
+  joint_tests(
+    model_full,
+    weights = "equal"
+  )
+)
+
+print(joint_results)
+
+# 交互作用のみを抽出
+
+interaction_results <- joint_results[
+  grepl(":", joint_results[["model term"]]),
+]
+
+# 4つの交互作用に対するHolm補正
+
+interaction_results$P_Holm <- p.adjust(
+  interaction_results$p.value,
+  method = "holm"
+)
+
+cat("\nInteraction Tests with Holm Correction:\n")
+
+print(interaction_results, digits = 6)
+
+
+# ============================================================
+# 11. Action Type × Sound Type
+# 推定周辺平均
+# ============================================================
+
+emm_gesture_sound <- emmeans(
+  model_full,
+  ~ Gesture * Sound,
+  weights = "equal"
+)
+
+cat("\n========================================\n")
+cat("Estimated Marginal Means:\n")
+cat("Action Type x Sound Type\n")
+cat("========================================\n")
+
+emm_gesture_sound_results <- as.data.frame(
+  summary(
+    emm_gesture_sound,
+    type = "response"
+  )
+)
+
+print(emm_gesture_sound_results)
+
+
+# ============================================================
+# 12. 4条件間の事後比較
+# ============================================================
+
+posthoc_gesture_sound <- pairs(
+  emm_gesture_sound,
+  adjust = "none"
+)
+
+posthoc_results <- as.data.frame(
+  summary(
+    posthoc_gesture_sound,
+    infer = c(TRUE, TRUE),
+    type = "link",
+    adjust = "none"
+  )
+)
+
+# オッズ比と95%信頼区間
+
+posthoc_results$OR <- exp(
+  posthoc_results$estimate
+)
+
+posthoc_results$CI_lower <- exp(
+  posthoc_results$estimate -
+    1.96 * posthoc_results$SE
+)
+
+posthoc_results$CI_upper <- exp(
+  posthoc_results$estimate +
+    1.96 * posthoc_results$SE
+)
+
+# 6つの比較に対するHolm補正
+
+posthoc_results$P_Holm <- p.adjust(
+  posthoc_results$p.value,
+  method = "holm"
+)
+
+cat("\n========================================\n")
+cat("Post-hoc Pairwise Comparisons:\n")
+cat("Action Type x Sound Type\n")
+cat("========================================\n")
+
+print(posthoc_results, digits = 6)
+
+
+# ============================================================
+# 13. 分析結果の保存
+# ============================================================
+
+write.csv(
+  joint_results,
+  "results/full_glmm_joint_tests.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  interaction_results,
+  "results/full_glmm_interaction_tests_holm.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  emm_gesture_sound_results,
+  "results/emm_gesture_sound.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  posthoc_results,
+  "results/posthoc_gesture_sound_holm.csv",
+  row.names = FALSE
+)
+
+cat("\nComment 3 analysis completed.\n")
