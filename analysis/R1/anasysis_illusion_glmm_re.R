@@ -440,3 +440,22 @@ write.csv(
 )
 
 cat("\nComment 3 analysis completed.\n")
+
+cat("\nExact post-hoc p-values:\n")
+
+print(
+  data.frame(
+    Contrast = posthoc_results$contrast,
+    P_raw = formatC(
+      posthoc_results$p.value,
+      format = "e",
+      digits = 6
+    ),
+    P_Holm = formatC(
+      posthoc_results$P_Holm,
+      format = "e",
+      digits = 6
+    )
+  ),
+  row.names = FALSE
+)
